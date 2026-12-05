@@ -1,4 +1,4 @@
-import { loadInput } from "../utils";
+import { loadInput, sum } from "../utils";
 
 const input = loadInput(import.meta.url);
 const testInput1 = `
@@ -62,7 +62,7 @@ function numPerLine(input: string): number {
   for (const barcode of barcodes) {
     lengths.push(shortestRepeatedSubstring(barcode));
   }
-  return lengths.reduce((prev, curr) => prev + curr, 0);
+  return sum(lengths);
 }
 
 function numOneLine(input: string): number {

@@ -31,3 +31,7 @@ export function dirs8(): [number, number][] {
     [-1, -1],
   ];
 }
+
+export function sum(arr: number[]): number {
+  return arr.reduce((a, b) => a + b, 0);
+}
