@@ -8,9 +8,11 @@
     "node": "^26.6.11"
   },
   "scripts": {
-    "day": "echo \"Run 'npx tsx day-XX' instead.\" && exit 1"
+    "check": "tsc --noEmit",
+    "day": "tsx run-day.ts"
   },
   "devDependencies": {
+    "@tsconfig/node26": "^26.0.2",
     "@types/node": "^26.6.11",
     "prettier": "^3.10.1",
     "tsx": "^4.23.15",

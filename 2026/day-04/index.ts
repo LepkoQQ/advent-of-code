@@ -1,4 +1,4 @@
-import { loadInput, sum } from "../utils";
+import { loadInput, sum } from "../utils.ts";
 
 const input = loadInput(import.meta.url);
 const testInput1 = `
