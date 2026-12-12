@@ -119,99 +119,136 @@ function moveAllRobots(input: string) {
 console.log("Test 1:", moveAllRobots(testInput), "==", testAnswer1);
 console.log("Part 1:", moveAllRobots(input));
 
+// The maze is a set of disconnected components, each holding one robot and its
+// shelter, but all robots share the same moves. Search over all robots at once
+// with A*, using exact distances for every pair of robots as the heuristic.
 function astar(grid: Grid, robots: Pos[], shelters: Pos[]): number {
-  class BinaryHeap<T> {
-    private data: T[] = [];
+  const h = grid.length;
+  const w = grid[0].length;
+  const cellCount = w * h;
 
-    constructor(private compare: (a: T, b: T) => number) {}
-
-    push(item: T) {
-      this.data.push(item);
-      this.data.sort(this.compare);
-    }
-
-    pop(): T | undefined {
-      return this.data.shift();
-    }
-
-    isEmpty(): boolean {
-      return this.data.length === 0;
-    }
-  }
-
-  function pk(p: Pos): string {
-    return p.join(",");
-  }
-
-  function pks(ps: Pos[]): string {
-    return ps.map(pk).join(";");
-  }
-
-  function move(grid: Grid, robots: Pos[], dx: number, dy: number): Pos[] {
-    return robots.map(([x, y]) => {
-      const nx = x + dx;
-      const ny = y + dy;
-      if (
-        ny >= 0 &&
-        ny < grid.length &&
-        nx >= 0 &&
-        nx < grid[0].length &&
-        grid[ny][nx] !== CRYSTAL
-      ) {
-        return [nx, ny] as Pos;
+  const next = dirs4().map(([dx, dy]) => {
+    const table = new Int32Array(cellCount);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const nx = x + dx;
+        const ny = y + dy;
+        const blocked =
+          nx < 0 || nx >= w || ny < 0 || ny >= h || grid[ny][nx] === CRYSTAL;
+        table[y * w + x] = blocked ? y * w + x : ny * w + nx;
       }
-      return [x, y] as Pos;
-    });
+    }
+    return table;
+  });
+
+  // Local cell index within each robot's component.
+  const local = new Int32Array(cellCount).fill(-1);
+  const sizes: number[] = [];
+  const cellsOf: number[][] = [];
+  for (const [rx, ry] of robots) {
+    const cells = [ry * w + rx];
+    local[ry * w + rx] = 0;
+    for (let i = 0; i < cells.length; i++) {
+      for (const table of next) {
+        const n = table[cells[i]];
+        if (local[n] === -1) {
+          local[n] = cells.length;
+          cells.push(n);
+        }
+      }
+    }
+    sizes.push(cells.length);
+    cellsOf.push(cells);
   }
 
-  const neighbors = dirs4();
-  const openSet = new BinaryHeap<[number, Pos[]]>((a, b) => a[0] - b[0]);
-  const gScore = new Map<string, number>();
-  const fScore = new Map<string, number>();
+  const goalCells = robots.map((_, i) => {
+    const shelter = shelters.find(([sx, sy]) =>
+      cellsOf[i].includes(sy * w + sx),
+    );
+    if (!shelter) throw new Error("Robot without a shelter");
+    return shelter[1] * w + shelter[0];
+  });
 
-  const actualDistance = new Map<string, number>();
-  const heuristic = (pos: Pos[]): number => {
-    const dists = pos.map((robot) => {
-      const key = pk(robot);
-      if (actualDistance.has(key)) {
-        return actualDistance.get(key)!;
+  // Exact distance to the goal for each pair of robots (reverse BFS).
+  const pairs: [number, number, Int32Array][] = [];
+  for (let i = 0; i < robots.length; i++) {
+    for (let j = i + 1; j < robots.length; j++) {
+      const sj = sizes[j];
+      const total = sizes[i] * sj;
+      const reverse: number[][] = Array.from({ length: total }, () => []);
+      for (let a = 0; a < sizes[i]; a++) {
+        for (let b = 0; b < sj; b++) {
+          for (const table of next) {
+            const na = local[table[cellsOf[i][a]]];
+            const nb = local[table[cellsOf[j][b]]];
+            reverse[na * sj + nb].push(a * sj + b);
+          }
+        }
       }
-      const dist = moveRobotToShelter(grid, robot);
-      actualDistance.set(key, dist);
-      return dist;
-    });
-    return Math.max(...dists);
+      const dist = new Int32Array(total).fill(-1);
+      const goal = local[goalCells[i]] * sj + local[goalCells[j]];
+      dist[goal] = 0;
+      const queue = [goal];
+      for (let q = 0; q < queue.length; q++) {
+        for (const prev of reverse[queue[q]]) {
+          if (dist[prev] === -1) {
+            dist[prev] = dist[queue[q]] + 1;
+            queue.push(prev);
+          }
+        }
+      }
+      pairs.push([i, j, dist]);
+    }
+  }
+
+  const heuristic = (cells: number[]) => {
+    let result = 0;
+    for (const [i, j, dist] of pairs) {
+      const d = dist[local[cells[i]] * sizes[j] + local[cells[j]]];
+      if (d === -1) return Infinity;
+      if (d > result) result = d;
+    }
+    return result;
   };
 
-  const robotsKey = pks(robots);
-  gScore.set(robotsKey, 0);
-  fScore.set(robotsKey, heuristic(robots));
-  openSet.push([fScore.get(robotsKey)!, robots]);
+  const encode = (cells: number[]) => String.fromCharCode(...cells);
+  const decode = (key: string) => Array.from(key, (c) => c.charCodeAt(0));
 
-  while (!openSet.isEmpty()) {
-    const [_, current] = openSet.pop()!;
-    // console.log("Current:", current);
-    const currentKey = pks(current);
-    if (
-      shelters.every((s) => current.some((r) => r[0] === s[0] && r[1] === s[1]))
-    ) {
-      return gScore.get(currentKey)!;
-    }
+  const startCells = robots.map(([x, y]) => y * w + x);
+  const goal = encode(goalCells);
+  const startKey = encode(startCells);
 
-    for (const [dx, dy] of neighbors) {
-      const next = move(grid, current, dx, dy);
-      const nextKey = pks(next);
-      const tentativeGScore = gScore.get(currentKey)! + 1;
-      if (tentativeGScore >= (gScore.get(nextKey) ?? Number.MAX_SAFE_INTEGER)) {
-        continue;
+  const gScore = new Map<string, number>([[startKey, 0]]);
+  const closed = new Set<string>();
+  const buckets: string[][] = [];
+  const startH = heuristic(startCells);
+  if (startH === Infinity) throw new Error("No way to fill all shelters");
+  buckets[startH] = [startKey];
+
+  for (let f = 0; f < buckets.length; f++) {
+    const bucket = buckets[f];
+    if (!bucket) continue;
+    while (bucket.length > 0) {
+      const key = bucket.pop()!;
+      if (closed.has(key)) continue;
+      closed.add(key);
+      const g = gScore.get(key)!;
+      if (key === goal) return g;
+
+      const cells = decode(key);
+      for (const table of next) {
+        const moved = cells.map((c) => table[c]);
+        const nextKey = encode(moved);
+        if (g + 1 >= (gScore.get(nextKey) ?? Infinity)) continue;
+        const nextH = heuristic(moved);
+        if (nextH === Infinity) continue;
+        gScore.set(nextKey, g + 1);
+        (buckets[g + 1 + nextH] ??= []).push(nextKey);
       }
-      gScore.set(nextKey, tentativeGScore);
-      fScore.set(nextKey, tentativeGScore + heuristic(next));
-      openSet.push([fScore.get(nextKey)!, next]);
     }
   }
 
-  throw new Error("No path to any shelter found");
+  throw new Error("No way to fill all shelters");
 }
 
 function moveGroup(grid: Grid) {
@@ -229,10 +266,7 @@ function moveGroup(grid: Grid) {
       .filter((p) => p !== null),
   );
 
-  const result = astar(grid, robots, shelters);
-  console.log(result);
-
-  return result;
+  return astar(grid, robots, shelters);
 }
 
 function moveAllGroups(input: string) {
@@ -245,4 +279,4 @@ function moveAllGroups(input: string) {
 }
 
 console.log("Test 2:", moveAllGroups(testInput), "==", testAnswer2);
-// console.log("Part 2:", moveAllGroups(input));
+console.log("Part 2:", moveAllGroups(input));
